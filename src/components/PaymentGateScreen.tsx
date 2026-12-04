@@ -251,17 +251,6 @@ export const PaymentGateScreen: React.FC<PaymentGateScreenProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onOpenAdminLogin}
-              className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-400/35 text-[11px] font-semibold transition-colors flex items-center gap-1"
-              title="Admin login"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
-              <span>Admin Login</span>
-            </button>
-          </div>
         </div>
 
         {/* Real Payment Notice */}
