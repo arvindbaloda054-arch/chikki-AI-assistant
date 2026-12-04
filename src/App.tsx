@@ -159,6 +159,18 @@ function loadStoredSettings(): AssistantSettings {
   }
 }
 
+function loadStoredAuthSession(): { token: string | null; user: AccessUser | null } {
+  try {
+    const token = localStorage.getItem('chikki_auth_token_v1');
+    const rawUser = localStorage.getItem('chikki_auth_user_v1');
+    const user = rawUser ? (JSON.parse(rawUser) as AccessUser) : null;
+    if (!token || !user?.email) return { token: null, user: null };
+    return { token, user };
+  } catch {
+    return { token: null, user: null };
+  }
+}
+
 function base64ToWavBlob(base64: string, mimeType = 'audio/wav'): { blob: Blob; bytes: Uint8Array } {
   const binary = atob(base64);
   const len = binary.length;
@@ -229,13 +241,14 @@ function createWavAmplitudeSampler(bytes: Uint8Array): ((timeSec: number) => num
 }
 
 export default function App() {
+  const storedAuthSession = loadStoredAuthSession();
   const [gateStage, setGateStage] = useState<'checking' | 'payment' | 'login' | 'ready'>('checking');
   const [isAdminMode, setIsAdminMode] = useState(false);
   const [paymentInfo, setPaymentInfo] = useState<PaymentStatusInfo | null>(null);
   const [requiresAccountSetup, setRequiresAccountSetup] = useState(true);
-  const [authToken, setAuthToken] = useState<string | null>(null);
-  const [currentUser, setCurrentUser] = useState<AccessUser | null>(null);
-  const authTokenRef = useRef<string | null>(null);
+  const [authToken, setAuthToken] = useState<string | null>(storedAuthSession.token);
+  const [currentUser, setCurrentUser] = useState<AccessUser | null>(storedAuthSession.user);
+  const authTokenRef = useRef<string | null>(storedAuthSession.token);
 
   const [homeState, setHomeState] = useState<SmartHomeState>(INITIAL_HOME_STATE);
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -355,6 +368,8 @@ export default function App() {
         authTokenRef.current = null;
         setAuthToken(null);
         setCurrentUser(null);
+        localStorage.removeItem('chikki_auth_token_v1');
+        localStorage.removeItem('chikki_auth_user_v1');
         setGateStage('payment');
         return;
       }
@@ -363,6 +378,8 @@ export default function App() {
         authTokenRef.current = null;
         setAuthToken(null);
         setCurrentUser(null);
+        localStorage.removeItem('chikki_auth_token_v1');
+        localStorage.removeItem('chikki_auth_user_v1');
         setGateStage('login');
         return;
       }
@@ -1412,6 +1429,8 @@ export default function App() {
     authTokenRef.current = null;
     setAuthToken(null);
     setCurrentUser(null);
+    localStorage.removeItem('chikki_auth_token_v1');
+    localStorage.removeItem('chikki_auth_user_v1');
     void refreshAccessGate();
   };
 
@@ -1460,6 +1479,8 @@ export default function App() {
           authTokenRef.current = token;
           setAuthToken(token);
           setCurrentUser(user);
+          localStorage.setItem('chikki_auth_token_v1', token);
+          localStorage.setItem('chikki_auth_user_v1', JSON.stringify(user));
           setRequiresAccountSetup(false);
           if (!settings.userName.trim() && user.name) {
             handleUpdateSettings({ userName: user.name });
