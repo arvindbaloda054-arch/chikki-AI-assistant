@@ -8,6 +8,7 @@ import {
   UserCheck,
   Clock,
   X,
+  ArrowLeft,
   CreditCard,
   Mail,
   User,
@@ -154,6 +155,15 @@ export const AdminPaymentApprovalModal: React.FC<AdminPaymentApprovalModalProps>
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-2.5 py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white transition-colors flex items-center gap-1.5 text-xs font-medium"
+              title="Back to assistant"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back</span>
+            </button>
             <button
               type="button"
               onClick={fetchSubmissions}
