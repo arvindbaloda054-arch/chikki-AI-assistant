@@ -81,6 +81,15 @@ export interface DeviceActionRecord {
   timestamp: string;
 }
 
+export type PcActionId = 'open_url' | 'lock_screen';
+
+export interface PcActionRecord {
+  action: PcActionId;
+  summary: string;
+  timestamp: string;
+  queued: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'chikki';
@@ -157,4 +166,3 @@ export interface PaymentSubmission {
   createdAt: string;
   approvedAt?: string;
 }
-

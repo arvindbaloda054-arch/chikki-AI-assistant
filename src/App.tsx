@@ -1465,6 +1465,7 @@ export default function App() {
             handleUpdateSettings({ userName: user.name });
           }
           if (isAdminMode) {
+            setAdminApprovalsOpen(true);
             // Mark payment as completed on server so admin can access app without paying
             void fetch('/api/payment/complete', {
               method: 'POST',

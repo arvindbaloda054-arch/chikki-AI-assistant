@@ -12,6 +12,8 @@ import type {
   PaymentPlanId,
   PaymentStatusInfo,
   PaymentSubmission,
+  PcActionId,
+  PcActionRecord,
   SceneId,
   SmartHomeState,
   VoiceGender,
@@ -20,6 +22,53 @@ import type {
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === "production";
+
+type PcCommand = {
+  id: string;
+  action: PcActionId;
+  url?: string;
+  createdAt: string;
+};
+
+const pcCommandQueue: PcCommand[] = [];
+let pcAgentLastSeenAt = 0;
+
+function pcAgentConfigured(): boolean {
+  return Boolean((process.env.CHIKKI_PC_AGENT_TOKEN ?? "").trim());
+}
+
+function isPcAgentRequest(req: express.Request): boolean {
+  const expected = (process.env.CHIKKI_PC_AGENT_TOKEN ?? "").trim();
+  const supplied = String(req.headers["x-chikki-pc-token"] ?? "").trim();
+  return Boolean(expected) && Boolean(supplied) && safeEqualStrings(supplied, expected);
+}
+
+function enqueuePcAction(action: PcActionId, url?: string): PcActionRecord {
+  if (!pcAgentConfigured()) {
+    return {
+      action,
+      summary: "PC companion is not configured yet.",
+      timestamp: new Date().toISOString(),
+      queued: false,
+    };
+  }
+
+  const command: PcCommand = {
+    id: crypto.randomUUID(),
+    action,
+    url,
+    createdAt: new Date().toISOString(),
+  };
+  pcCommandQueue.push(command);
+  if (pcCommandQueue.length > 25) pcCommandQueue.splice(0, pcCommandQueue.length - 25);
+
+  return {
+    action,
+    summary: action === "open_url" ? `PC will open ${url}` : "PC screen lock queued",
+    timestamp: command.createdAt,
+    queued: true,
+  };
+}
 
 app.use(express.json({ limit: "12mb" }));
 
@@ -580,9 +629,61 @@ const chikkiResponseSchema = {
         required: ["deviceId"],
       },
     },
+    pcActions: {
+      type: Type.ARRAY,
+      description: "Optional safe PC companion actions. Never request shell commands or arbitrary file access.",
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          action: { type: Type.STRING, description: "'open_url' or 'lock_screen'." },
+          url: { type: Type.STRING, description: "Required only for open_url; must be http or https." },
+        },
+        required: ["action"],
+      },
+    },
   },
   required: ["reply", "emotion"],
 };
+
+// Safe PC companion API. The local agent polls these commands with a private token.
+app.get("/api/pc/status", requirePaidAndAuth, (_req, res) => {
+  return res.json({
+    configured: pcAgentConfigured(),
+    agentOnline: pcAgentLastSeenAt > 0 && Date.now() - pcAgentLastSeenAt < 45_000,
+    pendingCommands: pcCommandQueue.length,
+  });
+});
+
+app.post("/api/pc/actions", requirePaidAndAuth, (req, res) => {
+  const { action, url } = (req.body ?? {}) as { action?: string; url?: string };
+  if (action !== "open_url" && action !== "lock_screen") {
+    return res.status(400).json({ error: "Only open_url and lock_screen are supported." });
+  }
+  let safeUrl: string | undefined;
+  if (action === "open_url") {
+    try {
+      const parsed = new URL(String(url ?? ""));
+      if (!["http:", "https:"].includes(parsed.protocol)) throw new Error("unsupported protocol");
+      safeUrl = parsed.toString().slice(0, 2000);
+    } catch {
+      return res.status(400).json({ error: "open_url requires a valid http(s) URL." });
+    }
+  }
+  return res.json({ ok: true, command: enqueuePcAction(action, safeUrl) });
+});
+
+app.get("/api/pc/commands", (req, res) => {
+  if (!isPcAgentRequest(req)) return res.status(401).json({ error: "PC agent authentication required." });
+  pcAgentLastSeenAt = Date.now();
+  const commands = pcCommandQueue.splice(0, pcCommandQueue.length);
+  return res.json({ commands });
+});
+
+app.post("/api/pc/heartbeat", (req, res) => {
+  if (!isPcAgentRequest(req)) return res.status(401).json({ error: "PC agent authentication required." });
+  pcAgentLastSeenAt = Date.now();
+  return res.json({ ok: true });
+});
 
 // Payment & Access Gate API Routes
 app.get("/api/access/status", (req, res) => {
@@ -1102,6 +1203,7 @@ Rules:
 - In "ttsLine", provide the same reply with natural human speech pacing using gentle pauses (...).
 - Set "emotion" to match your feeling: 'warm', 'happy', 'caring', 'excited', 'calm', or 'playful'.
 - When the user asks to control any device (heater, AC, lights, fan, speaker, plug) or scene ('winter', 'focus', 'sleep'), populate "deviceActions" or "scene" immediately AND respond naturally in "reply".
+- When the user explicitly asks to control the paired PC, use only "pcActions" with "open_url" or "lock_screen". Never produce shell commands, arbitrary file operations, downloads, credential access, shutdown, or unrestricted remote control.
 - Understand messy voice transcripts in Hindi/Hinglish (e.g. "heeter", "hitter", "thand lag rahi hai", "garm karo" -> heater; "pankha" -> fan; "batti/light" -> lights; "band/off" -> power: false; "chalu/on" -> power: true; "isko off kar do" -> check context).
 - Current Smart Home State: ${JSON.stringify(homeState)}`;
 
@@ -1144,9 +1246,11 @@ Rules:
       ttsLine?: string;
       scene?: string;
       deviceActions?: Array<Record<string, unknown>>;
+      pcActions?: Array<Record<string, unknown>>;
     };
 
     const actionsTaken: DeviceActionRecord[] = [];
+    const pcActionsTaken: PcActionRecord[] = [];
 
     if (parsed.scene && ["winter", "focus", "sleep"].includes(parsed.scene.toLowerCase())) {
       actionsTaken.push(applyScene(parsed.scene.toLowerCase() as SceneId));
@@ -1177,6 +1281,26 @@ Rules:
       }
     }
 
+    if (Array.isArray(parsed.pcActions)) {
+      for (const act of parsed.pcActions.slice(0, 3)) {
+        const requestedAction = String(act.action ?? "").toLowerCase();
+        if (requestedAction === "lock_screen") {
+          pcActionsTaken.push(enqueuePcAction("lock_screen"));
+        } else if (requestedAction === "open_url") {
+          try {
+            const parsedUrl = new URL(String(act.url ?? ""));
+            if (["http:", "https:"].includes(parsedUrl.protocol)) {
+              pcActionsTaken.push(
+                enqueuePcAction("open_url", parsedUrl.toString().slice(0, 2000))
+              );
+            }
+          } catch {
+            // Ignore malformed AI-proposed URLs.
+          }
+        }
+      }
+    }
+
     const replyText =
       (parsed.reply ?? "").trim() ||
       (actionsTaken.length > 0 ? actionsTaken.map((a) => a.summary).join(". ") : "Done.");
@@ -1192,6 +1316,7 @@ Rules:
       ttsLine,
       emotion,
       actions: actionsTaken,
+      pcActions: pcActionsTaken,
       state: homeState,
     });
   } catch (err: unknown) {
