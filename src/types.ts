@@ -144,3 +144,17 @@ export interface AccessStatusResponse {
   user: AccessUser | null;
 }
 
+export interface PaymentSubmission {
+  id: string;
+  utr: string;
+  payerName: string;
+  payerEmail: string;
+  planId: PaymentPlanId;
+  amountLabel: string;
+  method: string;
+  status: 'pending' | 'approved' | 'rejected';
+  rejectionReason?: string;
+  createdAt: string;
+  approvedAt?: string;
+}
+

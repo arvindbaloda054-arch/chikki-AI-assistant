@@ -252,12 +252,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         <div className="flex items-center justify-between pb-2 border-b border-cyan-500/10">
           <button
             type="button"
-            onClick={onBack}
+            onClick={() => {
+              if (window.history.length > 1) {
+                window.history.back();
+              } else {
+                onBack();
+              }
+            }}
             className="flex items-center gap-1.5 text-xs font-medium text-cyan-300 hover:text-cyan-200 transition-colors px-2.5 py-1 rounded-lg bg-cyan-500/10 border border-cyan-400/25"
-            aria-label="Go back to payment"
+            aria-label="Go back"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>{isAdminMode ? 'Back to Portal' : 'Back to Payment'}</span>
+            <span>Back</span>
           </button>
 
           <button
@@ -328,10 +334,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
             <div className="space-y-1.5">
               <h3 className="text-sm font-bold text-amber-200">
-                पेमेंट अनिवार्य है · गूगल और ईमेल लॉगिन लॉक है
+                असली पेमेंट सत्यापन अनिवार्य है · लॉगिन लॉक है
               </h3>
               <p className="text-xs text-slate-300 leading-relaxed max-w-sm mx-auto">
-                पहले पेमेंट पूरा करना आवश्यक है। जब आप ₹199 का पेमेंट कर देंगे, उसके बाद ही गूगल लॉगिन और ईमेल साइन अप खुलेगा। अगर पहले पेमेंट नहीं किया, तो यह लॉगिन नहीं होगा।
+                पहले UPI QR कोड पर ₹199 भेजें और अपना 12 अंकों का UTR नंबर दर्ज करें। बैंक खाते में राशि आने की पुष्टि होने के बाद ही गूगल लॉगिन और साइन अप खुलेगा।
               </p>
             </div>
 
@@ -341,7 +347,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               className="w-full py-3 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow-[0_0_20px_rgba(34,211,238,0.25)]"
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>← पहले पेमेंट करें (Pay ₹199 via UPI QR)</span>
+              <span>← पहले पेमेंट करें व UTR डालें (Pay ₹199 via UPI QR)</span>
             </button>
           </div>
         ) : (

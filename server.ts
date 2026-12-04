@@ -11,6 +11,7 @@ import type {
   PaymentMethod,
   PaymentPlanId,
   PaymentStatusInfo,
+  PaymentSubmission,
   SceneId,
   SmartHomeState,
   VoiceGender,
@@ -42,6 +43,27 @@ const paymentState: PaymentStatusInfo = {
   paidAt: null,
   payerEmail: null,
 };
+
+// Real UTR payment tracking storage
+const paymentSubmissions = new Map<string, PaymentSubmission>();
+const approvedEmails = new Set<string>(["pikik6426@gmail.com"]);
+const approvedUtrs = new Set<string>();
+
+function isUserPaymentApproved(email?: string | null, utr?: string | null): boolean {
+  if (!email && !utr) return false;
+  if (email && email.toLowerCase() === "pikik6426@gmail.com") return true;
+  if (email && approvedEmails.has(email.toLowerCase())) return true;
+  if (utr && approvedUtrs.has(utr.trim())) return true;
+  if (
+    paymentState.completed &&
+    paymentState.payerEmail &&
+    email &&
+    paymentState.payerEmail.toLowerCase() === email.toLowerCase()
+  ) {
+    return true;
+  }
+  return false;
+}
 
 interface StoredAuthAccount {
   email: string;
@@ -164,8 +186,10 @@ function requirePaidAndAuth(
     return next();
   }
 
-  if (!paymentState.completed) {
-    return res.status(402).json({ error: "Payment required before accessing Chikki. Please complete payment first." });
+  if (!isUserPaymentApproved(session.email)) {
+    return res.status(402).json({
+      error: "भुगतान अभी बैंक खाते में सत्यापित नहीं हुआ है। एडमिन द्वारा ₹199 की पुष्टि के बाद ही एक्सेस खुलेगा।",
+    });
   }
 
   return next();
@@ -567,7 +591,7 @@ app.get("/api/access/status", (req, res) => {
   if (isAdmin) {
     paymentState.completed = true;
   }
-  const isPaid = paymentState.completed;
+  const isPaid = isUserPaymentApproved(session?.email);
 
   return res.json({
     paymentCompleted: isPaid,
@@ -576,6 +600,204 @@ app.get("/api/access/status", (req, res) => {
     authenticated: Boolean(session && (isPaid || isAdmin)),
     user: session && (isPaid || isAdmin) ? { name: session.name, email: session.email } : null,
   });
+});
+
+// Submit 12-digit UPI UTR / Reference number for REAL bank verification
+app.post("/api/payment/submit-utr", (req, res) => {
+  const {
+    utr = "",
+    payerName = "",
+    payerEmail = "",
+    planId = "monthly",
+  } = (req.body ?? {}) as {
+    utr?: string;
+    payerName?: string;
+    payerEmail?: string;
+    planId?: string;
+  };
+
+  const cleanUtr = utr.trim().replace(/\s+/g, "");
+  const cleanEmail = payerEmail.trim().toLowerCase().slice(0, 120);
+  const cleanName = payerName.trim().slice(0, 60) || "Chikki User";
+  const validPlan = ["monthly", "yearly", "lifetime"].includes(planId)
+    ? (planId as PaymentPlanId)
+    : "monthly";
+
+  if (!cleanUtr || cleanUtr.length < 6) {
+    return res.status(400).json({
+      error: "कृपया अपने Google Pay / PhonePe / Paytm / Amazon Pay से 12 अंकों का सही UTR / UPI Reference No दर्ज करें।",
+    });
+  }
+
+  if (!cleanEmail || !cleanEmail.includes("@")) {
+    return res.status(400).json({
+      error: "कृपया एक वैध ईमेल पता दर्ज करें। भुगतान सत्यापित होने पर इस ईमेल का लॉगिन अनलॉक होगा।",
+    });
+  }
+
+  // If already approved
+  if (approvedEmails.has(cleanEmail) || approvedUtrs.has(cleanUtr)) {
+    paymentState.completed = true;
+    paymentState.planId = validPlan;
+    paymentState.amountLabel = PLAN_PRICES[validPlan];
+    paymentState.payerEmail = cleanEmail;
+    return res.json({
+      ok: true,
+      status: "approved",
+      message: "यह भुगतान पहले से सत्यापित है! आपका लॉगिन अनलॉक हो चुका है।",
+      amountLabel: PLAN_PRICES[validPlan],
+      utr: cleanUtr,
+      payerEmail: cleanEmail,
+    });
+  }
+
+  // Find existing submission or create new
+  let submission = Array.from(paymentSubmissions.values()).find(
+    (s) => s.utr.toLowerCase() === cleanUtr.toLowerCase() || s.payerEmail.toLowerCase() === cleanEmail
+  );
+
+  if (!submission) {
+    submission = {
+      id: `SUB-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+      utr: cleanUtr,
+      payerName: cleanName,
+      payerEmail: cleanEmail,
+      planId: validPlan,
+      amountLabel: PLAN_PRICES[validPlan],
+      method: "upi",
+      status: "pending",
+      createdAt: new Date().toISOString(),
+    };
+    paymentSubmissions.set(submission.id, submission);
+  } else {
+    submission.utr = cleanUtr;
+    submission.payerName = cleanName;
+    submission.planId = validPlan;
+    submission.amountLabel = PLAN_PRICES[validPlan];
+    if (submission.status === "rejected") {
+      submission.status = "pending";
+      submission.rejectionReason = undefined;
+    }
+  }
+
+  console.log(`[Payment Gate] New UTR submitted: ${cleanUtr} by ${cleanEmail} for ${PLAN_PRICES[validPlan]}`);
+
+  return res.json({
+    ok: true,
+    status: submission.status,
+    submission,
+    message: "सत्यापन अनुरोध दर्ज हो गया है। बैंक खाते में राशि की पुष्टि होते ही लॉगिन अनलॉक हो जाएगा।",
+  });
+});
+
+// Check status of submitted UTR or email (polled by client every 3s)
+app.get("/api/payment/check-status", (req, res) => {
+  const utr = String(req.query.utr || "").trim();
+  const email = String(req.query.email || "").trim().toLowerCase();
+
+  if (!utr && !email) {
+    return res.json({ status: "none", approved: false });
+  }
+
+  if (isUserPaymentApproved(email, utr)) {
+    return res.json({
+      ok: true,
+      status: "approved",
+      approved: true,
+      payerEmail: email,
+    });
+  }
+
+  const submission = Array.from(paymentSubmissions.values()).find(
+    (s) =>
+      (utr && s.utr.toLowerCase() === utr.toLowerCase()) ||
+      (email && s.payerEmail.toLowerCase() === email)
+  );
+
+  if (!submission) {
+    return res.json({ ok: true, status: "none", approved: false });
+  }
+
+  return res.json({
+    ok: true,
+    status: submission.status,
+    approved: submission.status === "approved",
+    rejectionReason: submission.rejectionReason,
+    submission,
+  });
+});
+
+// Admin-only: list all pending and verified payment submissions
+app.get("/api/admin/payment-submissions", (req, res) => {
+  const session = verifyBearerToken(req.headers.authorization);
+  if (session?.email.toLowerCase() !== "pikik6426@gmail.com") {
+    return res.status(403).json({ error: "Only admin (pikik6426@gmail.com) can view payment requests." });
+  }
+  const list = Array.from(paymentSubmissions.values()).sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+  return res.json({ ok: true, submissions: list });
+});
+
+// Admin-only: approve or reject payment submission
+app.post("/api/admin/verify-payment", (req, res) => {
+  const session = verifyBearerToken(req.headers.authorization);
+  if (session?.email.toLowerCase() !== "pikik6426@gmail.com") {
+    return res.status(403).json({ error: "Only admin (pikik6426@gmail.com) can approve payments." });
+  }
+
+  const { submissionId, action, rejectionReason = "" } = (req.body ?? {}) as {
+    submissionId?: string;
+    action?: "approve" | "reject";
+    rejectionReason?: string;
+  };
+
+  if (!submissionId) {
+    return res.status(400).json({ error: "submissionId is required." });
+  }
+
+  const submission = paymentSubmissions.get(submissionId);
+  if (!submission) {
+    return res.status(404).json({ error: "Submission not found." });
+  }
+
+  if (action === "approve") {
+    submission.status = "approved";
+    submission.approvedAt = new Date().toISOString();
+    approvedEmails.add(submission.payerEmail.toLowerCase());
+    approvedUtrs.add(submission.utr);
+    paymentState.completed = true;
+    paymentState.planId = submission.planId;
+    paymentState.amountLabel = submission.amountLabel;
+    paymentState.payerEmail = submission.payerEmail;
+    paymentState.paidAt = submission.approvedAt;
+    paymentState.receiptId = `CHK-PAY-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+    console.log(`[Payment Gate] Admin approved UTR: ${submission.utr} for ${submission.payerEmail}`);
+    return res.json({ ok: true, message: "Payment approved successfully! User login is now unlocked.", submission });
+  } else {
+    submission.status = "rejected";
+    submission.rejectionReason =
+      rejectionReason || "बैंक खाते में राशि प्राप्त नहीं हुई। कृपया सही UTR नंबर दोबारा दर्ज करें।";
+    approvedEmails.delete(submission.payerEmail.toLowerCase());
+    approvedUtrs.delete(submission.utr);
+    console.log(`[Payment Gate] Admin rejected UTR: ${submission.utr}`);
+    return res.json({ ok: true, message: "Payment rejected.", submission });
+  }
+});
+
+// Admin-only: direct instant approve by email or UTR
+app.post("/api/admin/direct-approve", (req, res) => {
+  const session = verifyBearerToken(req.headers.authorization);
+  if (session?.email.toLowerCase() !== "pikik6426@gmail.com") {
+    return res.status(403).json({ error: "Only admin (pikik6426@gmail.com) can approve payments." });
+  }
+  const { email = "", utr = "" } = (req.body ?? {}) as { email?: string; utr?: string };
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanUtr = utr.trim();
+  if (cleanEmail) approvedEmails.add(cleanEmail);
+  if (cleanUtr) approvedUtrs.add(cleanUtr);
+  paymentState.completed = true;
+  return res.json({ ok: true, message: `Access approved for ${cleanEmail || cleanUtr}` });
 });
 
 app.post("/api/payment/complete", (req, res) => {
@@ -599,27 +821,23 @@ app.post("/api/payment/complete", (req, res) => {
   }
 
   const trimmedRef = paymentReference.trim();
-  if (method === "upi" && (!trimmedRef.includes("@") || trimmedRef.length < 5)) {
-    return res.status(400).json({ error: "Please enter a valid UPI ID (e.g. name@upi)." });
-  }
-  if (method === "card" && trimmedRef.replace(/\D/g, "").length < 4) {
-    return res.status(400).json({ error: "Please enter valid card digits to confirm." });
-  }
-  if (method === "netbanking" && trimmedRef.length < 2) {
-    return res.status(400).json({ error: "Please select or enter your bank name." });
-  }
-
+  const cleanEmail = payerEmail.trim().toLowerCase().slice(0, 120);
   const normalizedPlan = planId as PaymentPlanId;
-  const normalizedMethod = method as PaymentMethod;
-  const cleanEmail = payerEmail.trim().slice(0, 120) || null;
+
+  // Strict check: has this user's payment been confirmed by admin?
+  if (!isUserPaymentApproved(cleanEmail, trimmedRef)) {
+    return res.status(402).json({
+      error: "पेमेंट अभी तक बैंक खाते में प्राप्त नहीं हुआ है। एडमिन द्वारा UTR सत्यापित किए जाने के बाद ही अनलॉक होगा।",
+    });
+  }
 
   paymentState.completed = true;
   paymentState.planId = normalizedPlan;
   paymentState.amountLabel = PLAN_PRICES[normalizedPlan];
-  paymentState.method = normalizedMethod;
+  paymentState.method = method as PaymentMethod;
   paymentState.receiptId = `CHK-PAY-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
   paymentState.paidAt = new Date().toISOString();
-  paymentState.payerEmail = cleanEmail;
+  paymentState.payerEmail = cleanEmail || null;
 
   return res.json({
     ok: true,
@@ -659,7 +877,7 @@ app.post("/api/auth/session-token", (req, res) => {
   if (isAdmin || cleanEmail === "pikik6426@gmail.com") {
     if (cleanEmail !== "pikik6426@gmail.com") {
       return res.status(403).json({
-        error: "Unauthorized: Only the registered administrator email is allowed to access Admin.",
+        error: "Unauthorized: Only the registered administrator email (pikik6426@gmail.com) is allowed to access Admin.",
       });
     }
     paymentState.completed = true;
@@ -668,10 +886,10 @@ app.post("/api/auth/session-token", (req, res) => {
     return res.json({ ok: true, token, user });
   }
 
-  // Regular user: strict payment enforcement
-  if (!paymentState.completed) {
+  // Regular user: strict payment verification check
+  if (!isUserPaymentApproved(cleanEmail)) {
     return res.status(402).json({
-      error: "पहले पेमेंट पूरा करें। पेमेंट के बिना गूगल लॉगिन और साइन अप नहीं होगा।",
+      error: "आपका भुगतान अभी बैंक खाते में सत्यापित नहीं हुआ है। एडमिन (pikik6426@gmail.com) द्वारा ₹199 की पुष्टि के बाद ही लॉगिन खुलेगा।",
     });
   }
 
@@ -697,8 +915,10 @@ app.post("/api/auth/setup", (req, res) => {
   }
 
   const isAdmin = cleanEmail === "pikik6426@gmail.com";
-  if (!paymentState.completed && !isAdmin) {
-    return res.status(402).json({ error: "पहले पेमेंट पूरा करें। बिना पेमेंट के साइन अप नहीं होगा।" });
+  if (!isAdmin && !isUserPaymentApproved(cleanEmail)) {
+    return res.status(402).json({
+      error: "पहले ₹199 का भुगतान करें और खाते में पुष्टि होने दें। बिना पुष्टि के साइन अप नहीं होगा।",
+    });
   }
   if (isAdmin) {
     paymentState.completed = true;
@@ -730,8 +950,10 @@ app.post("/api/auth/login", (req, res) => {
   }
 
   const isAdmin = cleanEmail === "pikik6426@gmail.com";
-  if (!paymentState.completed && !isAdmin) {
-    return res.status(402).json({ error: "पहले पेमेंट पूरा करें। बिना पेमेंट के लॉगिन नहीं होगा।" });
+  if (!isAdmin && !isUserPaymentApproved(cleanEmail)) {
+    return res.status(402).json({
+      error: "पहले ₹199 का भुगतान करें और बैंक खाते में पुष्टि होने दें। बिना पुष्टि के लॉगिन नहीं होगा।",
+    });
   }
   if (isAdmin) {
     paymentState.completed = true;
@@ -1144,7 +1366,11 @@ async function startServer() {
   if (!isProd) {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
       appType: "spa",
     });
     app.use(vite.middlewares);

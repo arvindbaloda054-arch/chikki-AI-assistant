@@ -20,6 +20,8 @@ import { DevicePanel } from './components/DevicePanel';
 import { LoginScreen } from './components/LoginScreen';
 import { PaymentGateScreen } from './components/PaymentGateScreen';
 import { TranscriptPanel } from './components/TranscriptPanel';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { AdminPaymentApprovalModal } from './components/AdminPaymentApprovalModal';
 import type {
   AccessStatusResponse,
   AccessUser,
@@ -259,6 +261,7 @@ export default function App() {
   const [webhooks, setWebhooks] = useState<WebhookMap>(loadStoredWebhooks);
   const [settings, setSettings] = useState<AssistantSettings>(loadStoredSettings);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [adminApprovalsOpen, setAdminApprovalsOpen] = useState(false);
 
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const playbackCtxRef = useRef<AudioContext | null>(null);
@@ -1426,6 +1429,7 @@ export default function App() {
   if (gateStage === 'payment') {
     return (
       <PaymentGateScreen
+        adminToken={authToken}
         onPaymentCompleted={(payment) => {
           setIsAdminMode(false);
           setPaymentInfo(payment);
@@ -1496,6 +1500,8 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton variant="header" />
+
           <button
             type="button"
             onClick={cycleLanguage}
@@ -1903,6 +1909,12 @@ export default function App() {
           setSettings(DEFAULT_ASSISTANT_SETTINGS);
           settingsRef.current = DEFAULT_ASSISTANT_SETTINGS;
         }}
+      />
+
+      <AdminPaymentApprovalModal
+        isOpen={adminApprovalsOpen}
+        onClose={() => setAdminApprovalsOpen(false)}
+        adminToken={authToken}
       />
     </div>
   );
