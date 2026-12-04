@@ -20,7 +20,6 @@ import {
 } from 'lucide-react';
 import type { PaymentMethod, PaymentPlanId, PaymentStatusInfo, PaymentSubmission } from '../types';
 import { QrScannerModal } from './QrScannerModal';
-import { AdminPaymentApprovalModal } from './AdminPaymentApprovalModal';
 
 interface PaymentGateScreenProps {
   onPaymentCompleted: (payment: PaymentStatusInfo) => void;
@@ -72,7 +71,6 @@ export const PaymentGateScreen: React.FC<PaymentGateScreenProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showScanner, setShowScanner] = useState(false);
-  const [showAdminModal, setShowAdminModal] = useState(false);
   const [showUtrGuide, setShowUtrGuide] = useState(false);
 
   // Verification Pending State
@@ -256,12 +254,12 @@ export const PaymentGateScreen: React.FC<PaymentGateScreenProps> = ({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowAdminModal(true)}
+              onClick={onOpenAdminLogin}
               className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-400/35 text-[11px] font-semibold transition-colors flex items-center gap-1"
-              title="Admin Payment Approvals (pikik6426@gmail.com)"
+              title="Admin login"
             >
               <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
-              <span>Admin Portal</span>
+              <span>Admin Login</span>
             </button>
           </div>
         </div>
@@ -552,13 +550,6 @@ export const PaymentGateScreen: React.FC<PaymentGateScreenProps> = ({
         />
       )}
 
-      {showAdminModal && (
-        <AdminPaymentApprovalModal
-          isOpen={showAdminModal}
-          onClose={() => setShowAdminModal(false)}
-          adminToken={adminToken}
-        />
-      )}
     </div>
   );
 };
