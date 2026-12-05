@@ -46,6 +46,7 @@ import com.chikki.smarthome.resources.chikki_anime_female
 import com.chikki.smarthome.resources.chikki_anime_male
 import org.jetbrains.compose.resources.painterResource
 import kotlin.math.PI
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 @Composable
