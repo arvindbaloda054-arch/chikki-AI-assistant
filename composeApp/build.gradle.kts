@@ -6,6 +6,7 @@ plugins {
     alias(libs.plugins.androidApplication)
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
+    alias(libs.plugins.googleServices)
 }
 
 kotlin {
@@ -50,7 +51,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.chikki.smarthome"
+        applicationId = "com.chikki_ai_assistant"
         minSdk = 24
         targetSdk = 35
         versionCode = 1
