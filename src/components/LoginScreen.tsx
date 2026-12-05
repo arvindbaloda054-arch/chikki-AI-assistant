@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import type { User as FirebaseUser } from 'firebase/auth';
 import {
   ArrowLeft,
   ArrowRight,
@@ -15,7 +16,8 @@ import {
   auth,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
-  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   googleProvider,
   db,
   doc,
@@ -49,20 +51,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // 1. Google Sign-In / Sign-Up
-  const handleGoogleSignIn = async () => {
-    setError(null);
+  const showGoogleError = (err: unknown) => {
+    const rawMsg = err instanceof Error ? err.message : 'Google authentication failed.';
+    const cleanMsg = rawMsg.includes('popup-closed-by-user')
+      ? 'Google sign-in popup बंद हो गया। अब सुरक्षित redirect sign-in इस्तेमाल करें।'
+      : rawMsg.includes('cancelled-popup-request')
+        ? 'Sign in request cancelled. Please try again.'
+        : rawMsg.includes('auth/unauthorized-domain')
+          ? 'इस वेबसाइट का domain Firebase में authorized नहीं है। Firebase Console में current domain जोड़ें।'
+          : rawMsg;
+    setError(cleanMsg);
+  };
 
-    // Strict gate: If not paid, immediately block Google login
-    if (!isPaid) {
-      setError('🔒 पहले पेमेंट पूरा करें। बिना पेमेंट के गूगल लॉगिन और साइन अप नहीं होगा।');
-      return;
-    }
-
-    setGoogleLoading(true);
-    try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      const user = cred.user;
+  const finishGoogleSignIn = async (user: FirebaseUser) => {
       const userEmail = (user.email ?? '').toLowerCase();
       const userName = user.displayName || userEmail.split('@')[0] || 'Chikki User';
 
@@ -114,15 +115,46 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       }
 
       onAuthenticated(data.token, data.user || { name: userName, email: userEmail });
+  };
+
+  // Handle the return leg of redirect sign-in after Google sends the browser back.
+  useEffect(() => {
+    if (!isPaid) return;
+
+    let active = true;
+    setGoogleLoading(true);
+    void getRedirectResult(auth)
+      .then((result) => {
+        if (!active || !result?.user) return;
+        return finishGoogleSignIn(result.user);
+      })
+      .catch((err: unknown) => {
+        if (active) showGoogleError(err);
+      })
+      .finally(() => {
+        if (active) setGoogleLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isPaid]);
+
+  // 1. Google Sign-In / Sign-Up. Redirect is intentional: it works in desktop browsers,
+  // installed PWAs, and embedded previews where OAuth popups are commonly auto-closed.
+  const handleGoogleSignIn = async () => {
+    setError(null);
+
+    if (!isPaid) {
+      setError('🔒 पहले पेमेंट पूरा करें। बिना पेमेंट के गूगल लॉगिन और साइन अप नहीं होगा।');
+      return;
+    }
+
+    setGoogleLoading(true);
+    try {
+      await signInWithRedirect(auth, googleProvider);
     } catch (err: unknown) {
-      const rawMsg = err instanceof Error ? err.message : 'Google authentication failed.';
-      const cleanMsg = rawMsg.includes('popup-closed-by-user')
-        ? 'Google sign-in popup was closed. Please try again.'
-        : rawMsg.includes('cancelled-popup-request')
-          ? 'Sign in request cancelled.'
-          : rawMsg;
-      setError(cleanMsg);
-    } finally {
+      showGoogleError(err);
       setGoogleLoading(false);
     }
   };
