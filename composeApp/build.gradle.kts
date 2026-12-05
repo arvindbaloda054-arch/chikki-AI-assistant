@@ -50,12 +50,23 @@ android {
     namespace = "com.chikki.smarthome"
     compileSdk = 35
 
+    buildFeatures {
+        buildConfig = true
+    }
+
+    val chikkiServerUrl = providers.gradleProperty("chikkiServerUrl")
+        .orElse("http://10.0.2.2:8080")
+        .get()
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+
     defaultConfig {
         applicationId = "com.chikki_ai_assistant"
         minSdk = 24
         targetSdk = 35
         versionCode = 1
         versionName = "1.0.0"
+        buildConfigField("String", "CHIKKI_SERVER_URL", "\"$chikkiServerUrl\"")
     }
 
     packaging {

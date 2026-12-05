@@ -10,7 +10,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
-            ChikkiApp(defaultServerUrl = "http://10.0.2.2:3000")
+            ChikkiApp(defaultServerUrl = BuildConfig.CHIKKI_SERVER_URL)
         }
     }
 }
