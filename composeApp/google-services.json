@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "914519763016-362ula5rh5290kmo715kui6lg2l6ta9k.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.chikki_ai_assistant",
+            "certificate_hash": "9599cdc00a94172c52a1d432a1a8881d6773be8b"
+          }
+        },
+        {
           "client_id": "914519763016-bknf4oqff4ik36aju2dnk5es3erb0fat.apps.googleusercontent.com",
           "client_type": 3
         }
